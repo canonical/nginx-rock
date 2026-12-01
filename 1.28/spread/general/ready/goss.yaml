@@ -1,0 +1,86 @@
+# The image has no id, stat, touch or mkdir: the checks use the shell builtins,
+# mktemp, rm and cat that it ships. `docker exec` runs as the image user.
+command:
+  effective uid:
+    exec: sed -n 's/^Uid:[[:space:]]*[0-9]*[[:space:]]*\([0-9]*\).*/\1/p' /proc/self/status
+    exit-status: 0
+    stdout: ["584792"]
+  effective gid:
+    exec: sed -n 's/^Gid:[[:space:]]*[0-9]*[[:space:]]*\([0-9]*\).*/\1/p' /proc/self/status
+    exit-status: 0
+    stdout: ["584792"]
+  # the service Pebble started, not only `docker exec`, runs as 584792 (/proc/<pid> is owned by the process uid)
+  nginx process uid:
+    exec: |
+      sh -c 'n=0; for p in /proc/[0-9]*; do
+        read -r comm < "$p/comm" 2>/dev/null || continue
+        [ "$comm" = nginx ] || continue
+        n=$((n+1))
+        sed -n "s/^Uid:[[:space:]]*\([0-9]*\).*/\1/p" "$p/status"
+      done | sort -u > /tmp/uids; [ "$(cat /tmp/uids)" = 584792 ]'
+    exit-status: 0
+  # one per writable path; writing a file proves write access, not just mode bits
+  write /etc/nginx:
+    exec: |
+      sh -c ': > /etc/nginx/.w && rm /etc/nginx/.w'
+    exit-status: 0
+  write /usr/local/share/ca-certificates:
+    exec: |
+      sh -c ': > /usr/local/share/ca-certificates/.w && rm /usr/local/share/ca-certificates/.w'
+    exit-status: 0
+  write /etc/ssl/certs:
+    exec: |
+      sh -c ': > /etc/ssl/certs/.w && rm /etc/ssl/certs/.w'
+    exit-status: 0
+  write /var/log/nginx:
+    exec: |
+      sh -c ': > /var/log/nginx/.w && rm /var/log/nginx/.w'
+    exit-status: 0
+  write /var/lib/nginx:
+    exec: |
+      sh -c ': > /var/lib/nginx/.w && rm /var/lib/nginx/.w'
+    exit-status: 0
+  write /run:
+    exec: |
+      sh -c ': > /run/.w && rm /run/.w'
+    exit-status: 0
+  # what the charm does in /etc/nginx: create and recursively remove subdirectories (certs/),
+  # and overwrite the config the rock ships
+  subdirs /etc/nginx:
+    exec: |
+      sh -c 'd=$(mktemp -d -p /etc/nginx) && : > "$d/f" && rm -r "$d"'
+    exit-status: 0
+  overwrite /etc/nginx/nginx.conf:
+    exec: |
+      sh -c 'cat /etc/nginx/nginx.conf > /tmp/c && cat /tmp/c > /etc/nginx/nginx.conf && rm /tmp/c'
+    exit-status: 0
+  # the charm pushes a CA to /usr/local/share/ca-certificates and runs update-ca-certificates --fresh
+  update-ca-certificates:
+    exec: |
+      sh -c 'b=/etc/ssl/certs/ca-certificates.crt; before=$(wc -c < $b) \
+        && cat /usr/share/ca-certificates/mozilla/ACCVRAIZ1.crt > /usr/local/share/ca-certificates/goss.crt \
+        && update-ca-certificates --fresh >/dev/null 2>&1 \
+        && [ "$(wc -c < $b)" -gt "$before" ] \
+        && rm /usr/local/share/ca-certificates/goss.crt \
+        && update-ca-certificates --fresh >/dev/null 2>&1 \
+        && [ "$(wc -c < $b)" -eq "$before" ]'
+    exit-status: 0
+file:
+  /etc/nginx: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /etc/nginx/nginx.conf: {exists: true, filetype: file, owner: _daemon_, group: _daemon_}
+  /usr/local/share/ca-certificates: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /etc/ssl/certs: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /var/log/nginx: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /var/lib/nginx: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /run: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  # binaries stay root-owned, proving the ownership change was scoped
+  /usr/sbin/nginx: {exists: true, owner: root, group: root, mode: "0755"}
+  /usr/share/ca-certificates: {exists: true, filetype: directory, owner: root, group: root}
+# generic checks copied from the root goss.yaml
+process:
+  nginx:
+    running: true
+http:
+  config:
+    status: 200
+    url: http://localhost

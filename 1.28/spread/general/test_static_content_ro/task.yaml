@@ -3,20 +3,19 @@ summary: Create an nginx container serving static content read-only
 execute: |
 
   # Clean up on exit (no --rm so we can capture logs on failure)
-  trap "docker logs nginx-rock 2>/dev/null; docker rm -f nginx-rock >/dev/null 2>&1 || true" EXIT
+  trap "docker logs nginx-rock 2>/dev/null; docker rm -fv nginx-rock >/dev/null 2>&1 || true; docker volume rm nginx-rock-lib nginx-rock-log >/dev/null 2>&1 || true" EXIT
 
-  # Create tmp cache dir
-  nginx_scratch=$(mktemp -d /tmp/nginx-cache-XXXXXXX)
-
-  # Run the Nginx container in read-only mode.
+  # Run the Nginx container in read-only mode. nginx runs as _daemon_ (584792),
+  # so the writable paths are named volumes (copied from the image, owned by
+  # _daemon_) and a tmpfs owned by it.
   # Use an anonymous volume for pebble state so layer files from the image
   # are preserved (tmpfs would clobber /var/lib/pebble/default/layers/).
   docker run -d --name nginx-rock -p 48080:80 --read-only \
     -v /var/lib/pebble/default \
     --tmpfs /tmp \
-    --tmpfs /run \
-    -v "$nginx_scratch:/var/lib/nginx" \
-    -v "$nginx_scratch:/var/log/nginx" \
+    --tmpfs /run:uid=584792,gid=584792 \
+    -v nginx-rock-lib:/var/lib/nginx \
+    -v nginx-rock-log:/var/log/nginx \
     -v "$(pwd)/static:/var/www/html:ro" \
     rockcraft-test:latest
 

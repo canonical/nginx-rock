@@ -10,6 +10,7 @@ environment:
   PEBBLE_PERSIST: never # Allow running in read-only mode
 base: bare
 build-base: ubuntu@26.04
+run_user: _daemon_
 platforms:
   amd64:
   arm64:
@@ -39,9 +40,31 @@ parts:
       - dash_bins
       - coreutils_chmod
     source-tag: release-1.28.3
+    override-build: |
+      craftctl default
+      # Written by the charm (CA certificate pushed, then update-ca-certificates)
+      mkdir -p "${CRAFT_PART_INSTALL}/usr/local/share/ca-certificates"
+      # PID file directory of the rock's default nginx.conf (/run/nginx.pid)
+      mkdir -p "${CRAFT_PART_INSTALL}/run"
+    # _daemon_ = 584792, https://discourse.ubuntu.com/t/unifying-user-identity-across-snaps-and-rocks/36469
+    permissions:
+      # Config and certs pushed by the charm (nginx.conf, certs/)
+      - {path: etc/nginx, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/nginx/*, owner: 584792, group: 584792}
+      # CA certificates pushed by the charm and the update-ca-certificates output
+      - {path: usr/local/share/ca-certificates, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/ssl/certs, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/ssl/certs/*, owner: 584792, group: 584792}
+      # Logs and temporary paths of the rock's default nginx.conf
+      - {path: var/log/nginx, owner: 584792, group: 584792, mode: "750"}
+      - {path: var/log/nginx/*, owner: 584792, group: 584792}
+      - {path: var/lib/nginx, owner: 584792, group: 584792, mode: "750"}
+      # PID file of the rock's default nginx.conf (/run/nginx.pid)
+      - {path: run, owner: 584792, group: 584792, mode: "750"}
   deb-security-manifest:
     plugin: make
     source: https://github.com/canonical/rocks-security-manifest
     source-type: git
     source-branch: main
+    after: [nginx]
     override-prime: gen_manifest
