@@ -3,10 +3,13 @@ summary: Create an nginx container serving static content read-only
 execute: |
 
   # Clean up on exit (no --rm so we can capture logs on failure)
-  trap "docker logs nginx-rock 2>/dev/null; docker rm -f nginx-rock >/dev/null 2>&1 || true" EXIT
+  trap 'docker logs nginx-rock 2>/dev/null; docker rm -f nginx-rock >/dev/null 2>&1 || true; rm -rf "$nginx_scratch"' EXIT
 
-  # Create tmp cache dir
-  nginx_scratch=$(mktemp -d /tmp/nginx-cache-XXXXXXX)
+  # Create tmp cache dir. It is under the task directory rather than /tmp
+  # because Docker as a snap does not see the host's /tmp, and it must be owned
+  # by _daemon_ (584792), the user the rock runs as, to be writable.
+  nginx_scratch=$(mktemp -d -p "$(pwd)" nginx-cache-XXXXXXX)
+  chown 584792:584792 "$nginx_scratch"
 
   # Run the Nginx container in read-only mode.
   # Use an anonymous volume for pebble state so layer files from the image
@@ -14,7 +17,7 @@ execute: |
   docker run -d --name nginx-rock -p 48080:80 --read-only \
     -v /var/lib/pebble/default \
     --tmpfs /tmp \
-    --tmpfs /run \
+    --tmpfs /run:uid=584792,gid=584792 \
     -v "$nginx_scratch:/var/lib/nginx" \
     -v "$nginx_scratch:/var/log/nginx" \
     -v "$(pwd)/static:/var/www/html:ro" \

@@ -9,7 +9,8 @@ description: |
 environment:
   PEBBLE_PERSIST: never # Allow running in read-only mode
 base: bare
-build-base: ubuntu@26.04
+build-base: ubuntu@26.10
+run_user: _daemon_
 platforms:
   amd64:
   arm64:
@@ -23,22 +24,53 @@ services:
 parts:
   nginx:
     plugin: nil
-    stage-packages:
-      - base-files_base
-      - base-files_chisel
-      - base-files_release-info
-      - base-passwd_data
-      - nginx_bins
-      - nginx-common_index
-      # Required for tests
-      # See: https://github.com/canonical/nginx-rock/issues/33
-      - tar_tar
-      - dash_bins
-      - coreutils_chmod
     source-tag: release-1.30.7
+    # TODO: Move the slices back to `stage-packages` (and add `base-files_chisel`,
+    # which generates the chisel manifest used by the security manifest) once
+    # chisel can cut base-files on the sha512-only 26.10 archive:
+    # https://github.com/canonical/chisel/issues/305
+    override-build: |
+      craftctl default
+      chisel cut --release ubuntu-26.10 --root ${CRAFT_PART_INSTALL} \
+        base-files_base \
+        base-files_release-info \
+        base-files_var \
+        base-passwd_data \
+        nginx_bins \
+        nginx-common_index \
+        ca-certificates_data-with-certs \
+        ca-certificates_scripts \
+        tar_tar \
+        dash_bins \
+        coreutils_chmod
+      # The slice's absolute link dangles outside the rootfs, which breaks the
+      # `permissions` rules below when they chown it
+      ln -sf ../sites-available/default ${CRAFT_PART_INSTALL}/etc/nginx/sites-enabled/default
+      # Paths the charms write through Pebble that no slice creates
+      mkdir -p \
+        ${CRAFT_PART_INSTALL}/usr/local/share/ca-certificates \
+        ${CRAFT_PART_INSTALL}/etc/loki-alerts \
+        ${CRAFT_PART_INSTALL}/etc/mimir-alerts
+      # The pid file nginx writes by default; /run itself stays root-owned
+      touch ${CRAFT_PART_INSTALL}/run/nginx.pid
+    permissions:
+      # _daemon_ = 584792, https://discourse.ubuntu.com/t/unifying-user-identity-across-snaps-and-rocks/36469
+      - {path: etc/nginx, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/nginx/*, owner: 584792, group: 584792}
+      - {path: etc/ssl/certs, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/ssl/certs/*, owner: 584792, group: 584792}
+      - {path: usr/local/share/ca-certificates, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/loki-alerts, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/mimir-alerts, owner: 584792, group: 584792, mode: "750"}
+      # Default data directories of the nginx service
+      - {path: var/lib/nginx, owner: 584792, group: 584792, mode: "750"}
+      - {path: var/log/nginx, owner: 584792, group: 584792, mode: "750"}
+      - {path: var/log/nginx/*, owner: 584792, group: 584792}
+      - {path: run/nginx.pid, owner: 584792, group: 584792, mode: "644"}
   deb-security-manifest:
     plugin: make
     source: https://github.com/canonical/rocks-security-manifest
     source-type: git
     source-branch: main
+    after: [nginx]
     override-prime: gen_manifest
