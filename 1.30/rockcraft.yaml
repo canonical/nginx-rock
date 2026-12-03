@@ -25,27 +25,25 @@ parts:
   nginx:
     plugin: nil
     source-tag: release-1.30.7
-    # TODO: Move the slices back to `stage-packages` (and add `base-files_chisel`,
-    # which generates the chisel manifest used by the security manifest) once
-    # chisel can cut base-files on the sha512-only 26.10 archive:
-    # https://github.com/canonical/chisel/issues/305
+    stage-packages:
+      - base-files_base
+      # base-files_chisel (the chisel manifest) is left out: chisel cannot cut it
+      # on the sha512-only 26.10 archive, https://github.com/canonical/chisel/issues/305
+      # TODO: add it back once that is fixed
+      - base-files_release-info
+      - base-passwd_data
+      - nginx_bins
+      - nginx-common_index
+      # Required by charms
+      - ca-certificates_data-with-certs
+      - ca-certificates_scripts
+      # Required for tests
+      # See: https://github.com/canonical/nginx-rock/issues/33
+      - tar_tar
+      - dash_bins
+      - coreutils_chmod
     override-build: |
       craftctl default
-      chisel cut --release ubuntu-26.10 --root ${CRAFT_PART_INSTALL} \
-        base-files_base \
-        base-files_release-info \
-        base-files_var \
-        base-passwd_data \
-        nginx_bins \
-        nginx-common_index \
-        ca-certificates_data-with-certs \
-        ca-certificates_scripts \
-        tar_tar \
-        dash_bins \
-        coreutils_chmod
-      # The slice's absolute link dangles outside the rootfs, which breaks the
-      # `permissions` rules below when they chown it
-      ln -sf ../sites-available/default ${CRAFT_PART_INSTALL}/etc/nginx/sites-enabled/default
       # Paths the charms write through Pebble that no slice creates
       mkdir -p \
         ${CRAFT_PART_INSTALL}/usr/local/share/ca-certificates \
