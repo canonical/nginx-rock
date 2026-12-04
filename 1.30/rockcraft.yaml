@@ -1,5 +1,5 @@
 name: nginx
-version: "1.30.7"
+version: "1.30.4"
 license: Apache-2.0
 summary: A high-performance reverse proxy & web server, based on Ubuntu
 description: |
@@ -24,7 +24,6 @@ services:
 parts:
   nginx:
     plugin: nil
-    source-tag: release-1.30.7
     stage-packages:
       - base-files_base
       # base-files_chisel (the chisel manifest) is left out: chisel cannot cut it
@@ -64,7 +63,7 @@ parts:
       - {path: var/lib/nginx, owner: 584792, group: 584792, mode: "750"}
       - {path: var/log/nginx, owner: 584792, group: 584792, mode: "750"}
       - {path: var/log/nginx/*, owner: 584792, group: 584792}
-      - {path: run/nginx.pid, owner: 584792, group: 584792, mode: "644"}
+      - {path: run/nginx.pid, owner: 584792, group: 584792}
   deb-security-manifest:
     plugin: make
     source: https://github.com/canonical/rocks-security-manifest
