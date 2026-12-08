@@ -1,64 +1,10 @@
-summary: Run goss tests and check the rock runs as _daemon_
+summary: Run goss tests, including the checks that need the container user
 
-environment:
-  GOSS_FILE: "../../../goss.yaml"
-
-# The rock is chiselled and has no `id`, `touch` or `stat`, so the non-root
-# checks cannot run through dgoss. They run from the host instead: `docker top`
-# for the process users, `docker export` for the on-disk owners and modes, and
-# the Pebble CLI inside the container for what the charms do through Pebble,
-# which acts as the container user (584792, _daemon_).
 execute: |
   set -euxo pipefail
 
   # Generic checks (process running, HTTP 200) from the shared goss.yaml
-  dgoss run rockcraft-test:latest
+  GOSS_FILE="../../../goss.yaml" dgoss run rockcraft-test:latest
 
-  cid=$(docker run -d -p 48080:80 rockcraft-test:latest)
-  trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-  listing=$(mktemp)
-
-  timeout 30 bash -c "until docker top $cid -o pid,args | grep -q 'nginx: master'; do sleep 1; done"
-
-  # Every process in the container (Pebble, nginx master and workers) runs as 584792:584792
-  procs=$(docker top "$cid" -o pid,uid,gid,args | tail -n +2)
-  [ "$(echo "$procs" | wc -l)" -ge 2 ]
-  echo "$procs" | awk '$2 != 584792 || $3 != 584792 {bad = 1; print "not _daemon_:", $0} END {exit bad}'
-
-  # Owner and mode on disk: only the paths the charms and nginx write are 584792,
-  # binaries stay root-owned
-  docker export "$cid" | tar -tv --numeric-owner -f - > "$listing"
-  check() { # path mode owner/group
-    awk -v p="$1" -v m="$2" -v o="$3" '$6 == p {f = 1; ok = ($1 == m && $2 == o)} END {exit !(f && ok)}' "$listing" \
-      || { echo "wrong owner or mode on $1, want $2 $3"; grep -F " $1" "$listing" || true; exit 1; }
-  }
-  for dir in etc/nginx/ etc/ssl/certs/ usr/local/share/ca-certificates/ etc/loki-alerts/ etc/mimir-alerts/ var/lib/nginx/ var/log/nginx/; do
-    check "$dir" drwxr-x--- 584792/584792
-  done
-  check etc/nginx/nginx.conf -rw-r--r-- 584792/584792
-  check etc/ssl/certs/ca-certificates.crt -rw-r--r-- 584792/584792
-  check run/nginx.pid -rw-r--r-- 584792/584792
-  check usr/sbin/nginx -rwxr-xr-x 0/0
-  check usr/sbin/update-ca-certificates -rwxr-xr-x 0/0
-  check usr/bin/pebble -rwxr-xr-x 0/0
-
-  # What the charms do through Pebble
-  pebble() { docker exec "$cid" pebble "$@"; }
-  docker exec "$cid" sh -c 'cat /etc/nginx/nginx.conf > /tmp/file'
-  pebble push -p /tmp/file /etc/nginx/certs/server.key                       # make_dirs under /etc/nginx
-  pebble push -p /tmp/file /etc/nginx/nginx.conf                             # overwrite the shipped config
-  pebble push -p /tmp/file /usr/local/share/ca-certificates/ca.crt
-  pebble push -p /tmp/file /etc/loki-alerts/rules/rules.yaml                 # loki coordinator
-  pebble push -p /tmp/file /etc/mimir-alerts/rules/rules.yaml                # mimir coordinator
-  pebble rm -r /etc/loki-alerts/rules
-  pebble rm -r /etc/mimir-alerts/rules
-  pebble rm -r /etc/nginx/certs
-  pebble exec -- update-ca-certificates --fresh
-  pebble exec -- nginx -s reload
-  # nginx still answers after the reload
-  curl -sSf http://127.0.0.1:48080 | grep -Fq "Welcome to nginx!"
-
-  # A scoped chown: the binary directories are not writable
-  for target in /usr/bin/nginx-test /usr/sbin/nginx; do
-    if pebble push /tmp/file "$target"; then echo "unexpectedly wrote $target"; exit 1; fi
-  done
+  # Ownership, modes, process user and the Pebble operations the charms do
+  GOSS_FILE="goss.yaml" dgoss run rockcraft-test:latest

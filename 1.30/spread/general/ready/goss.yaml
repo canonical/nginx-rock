@@ -1,0 +1,135 @@
+# Checks that need to run as the container user: goss is a Go binary, so it
+# reads owners, modes and /proc directly instead of shelling out to the
+# chiselled image (which has no `id`, `stat` or `ps`).
+file:
+  # Directories the charms and nginx write to: 0750 _daemon_
+  /etc/nginx:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  /etc/ssl/certs:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  /usr/local/share/ca-certificates:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  /etc/loki-alerts:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  /etc/mimir-alerts:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  /var/lib/nginx:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  /var/log/nginx:
+    exists: true
+    mode: "0750"
+    owner: _daemon_
+    group: _daemon_
+  # Files the charms overwrite through Pebble
+  /etc/nginx/nginx.conf:
+    exists: true
+    mode: "0644"
+    owner: _daemon_
+    group: _daemon_
+  /etc/ssl/certs/ca-certificates.crt:
+    exists: true
+    mode: "0644"
+    owner: _daemon_
+    group: _daemon_
+  /run/nginx.pid:
+    exists: true
+    mode: "0644"
+    owner: _daemon_
+    group: _daemon_
+  # Binaries stay root-owned
+  /usr/sbin/nginx:
+    exists: true
+    mode: "0755"
+    owner: root
+    group: root
+  /usr/sbin/update-ca-certificates:
+    exists: true
+    mode: "0755"
+    owner: root
+    group: root
+  /usr/bin/pebble:
+    exists: true
+    mode: "0755"
+    owner: root
+    group: root
+
+http:
+  # Still serving after the reload below
+  default page:
+    url: http://localhost
+    status: 200
+    body:
+      - Welcome to nginx!
+
+command:
+  # Every process runs as _daemon_ (584792): Pebble, then nginx and its workers,
+  # which inherit the user from the master process. `docker top` is not needed.
+  every process runs as _daemon_:
+    exec: |
+      set -eu
+      uid_of() {
+        while IFS= read -r line; do
+          case "$line" in
+            Uid:*) echo "$line"; return 0 ;;
+          esac
+        done < "/proc/$1/status"
+        return 1
+      }
+      read -r nginx_pid < /run/nginx.pid
+      for pid in 1 "$nginx_pid"; do
+        uid=$(uid_of "$pid")
+        echo "$pid $uid"
+        case "$uid" in
+          "Uid:"*584792*) ;;
+          *) echo "process $pid does not run as _daemon_"; exit 1 ;;
+        esac
+      done
+    exit-status: 0
+
+  # What the charms write through Pebble
+  pebble push into /etc/nginx:
+    exec: pebble push -p /etc/nginx/mime.types /etc/nginx/certs/server.key
+    exit-status: 0
+  pebble push into /usr/local/share/ca-certificates:
+    exec: pebble push -p /etc/nginx/mime.types /usr/local/share/ca-certificates/ca.crt
+    exit-status: 0
+  pebble push into /etc/loki-alerts:
+    exec: pebble push -p /etc/nginx/mime.types /etc/loki-alerts/rules/rules.yaml && pebble rm -r /etc/loki-alerts/rules
+    exit-status: 0
+  pebble push into /etc/mimir-alerts:
+    exec: pebble push -p /etc/nginx/mime.types /etc/mimir-alerts/rules/rules.yaml && pebble rm -r /etc/mimir-alerts/rules
+    exit-status: 0
+
+  # The certificates and nginx can be regenerated/reloaded by the charms
+  update-ca-certificates:
+    exec: pebble exec -- update-ca-certificates --fresh
+    exit-status: 0
+  nginx reload:
+    exec: pebble exec -- nginx -s reload
+    exit-status: 0
+
+  # Writes outside those paths are refused, even through Pebble
+  cannot write /usr/sbin/nginx:
+    exec: pebble push -p /etc/nginx/mime.types /usr/sbin/nginx
+    exit-status: 1
+  cannot write /usr/bin/nginx-test:
+    exec: pebble push -p /etc/nginx/mime.types /usr/bin/nginx-test
+    exit-status: 1
