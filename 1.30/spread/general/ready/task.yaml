@@ -1,7 +1,10 @@
-summary: Run goss tests
-
-environment:
-  GOSS_FILE: "../../../goss.yaml"
+summary: Run goss tests, including the checks that need the container user
 
 execute: |
-  dgoss run rockcraft-test:latest
+  set -euxo pipefail
+
+  # Generic checks (process running, HTTP 200) from the shared goss.yaml
+  GOSS_FILE="../../../goss.yaml" dgoss run rockcraft-test:latest
+
+  # Ownership, modes, process user and the Pebble operations the charms do
+  GOSS_FILE="goss.yaml" dgoss run rockcraft-test:latest
